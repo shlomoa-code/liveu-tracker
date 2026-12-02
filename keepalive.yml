@@ -1,0 +1,36 @@
+# דופק אוטומטי — שומר את פרויקט ה-Supabase של מכשירי LiveU ער
+# רץ פעם ביום על השרתים של GitHub. אם השרת לא עונה — הריצה נכשלת ו-GitHub שולח מייל.
+name: keepalive
+
+on:
+  schedule:
+    - cron: '17 5 * * *'      # כל יום ב-05:17 UTC (07:17 שעון ישראל)
+  workflow_dispatch:           # מאפשר הרצה ידנית מלשונית Actions
+
+permissions:
+  actions: write               # נדרש כדי לחדש את התזמון (ראו השלב האחרון)
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase
+        env:
+          SUPABASE_URL: https://wvfttzfitqclrxsbbbsl.supabase.co
+          # המפתח הציבורי — אותו מפתח שכבר נמצא ב-index.html
+          SUPABASE_KEY: sb_publishable_Cju_iMjpxbRI-JbEKBa5iw_AInI5ehe
+        run: |
+          for i in 1 2 3; do
+            body=$(curl -sS -f -m 30 -X POST "$SUPABASE_URL/rest/v1/rpc/lu_ping" \
+              -H "apikey: $SUPABASE_KEY" -H "Authorization: Bearer $SUPABASE_KEY" \
+              -H "Content-Type: application/json" -d '{}') && break
+            echo "attempt $i failed, retrying in 60s"; body=""; sleep 60
+          done
+          echo "response: $body"
+          case "$body" in *ok:*) echo "Supabase is awake" ;; *) echo "::error::Supabase did not answer"; exit 1 ;; esac
+
+      # GitHub מכבה תזמונים בריפו ציבורי אחרי 60 יום בלי שינויים — זה מאפס את הספירה
+      - name: Keep schedule enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/keepalive.yml/enable"
