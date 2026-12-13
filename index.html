@@ -65,8 +65,8 @@
   .acc label{display:flex;gap:6px;align-items:center;margin:0;color:var(--ink);font-size:14px;background:#f9fafb;border:1px solid var(--line);border-radius:8px;padding:8px}
   .acc input[type=checkbox]{width:auto}
   .acc input[type=number]{width:56px;padding:4px}
-  .seg{display:flex;gap:6px}
-  .seg button{flex:1;padding:10px;border:1px solid #d1d5db;background:#fff;border-radius:8px}
+  .seg{display:flex;gap:6px;flex-wrap:wrap}
+  .seg button{flex:1 1 28%;min-width:90px;padding:10px;border:1px solid #d1d5db;background:#fff;border-radius:8px}
   .seg button.on{background:var(--head);color:#fff;border-color:var(--head)}
   .seg button.on.bad{background:var(--bad);border-color:var(--bad)}
   .warn{background:var(--out-bg);color:#92400e;border-radius:8px;padding:8px 10px;font-size:13px;margin-top:8px}
@@ -115,7 +115,7 @@
 
 <script>
 // ===================== הגדרות =====================
-const VERSION = '2026-12-10-01';
+const VERSION = '2026-12-13-01';
 const SUPABASE_URL = 'https://wvfttzfitqclrxsbbbsl.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_Cju_iMjpxbRI-JbEKBa5iw_AInI5ehe';
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
