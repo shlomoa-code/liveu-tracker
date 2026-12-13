@@ -42,6 +42,8 @@
   .b-out{background:var(--out-bg);color:var(--out)}
   .b-faulty{background:var(--bad-bg);color:var(--bad)}
   .b-maintenance,.b-retired{background:var(--gray-bg);color:#374151}
+  .b-with_owner{background:#dbeafe;color:#1d4ed8}
+  .owner{color:#1d4ed8}
   .late{color:var(--bad);font-weight:700}
   .btn{border:0;border-radius:8px;padding:10px 14px;background:var(--accent);color:#fff;font-weight:600}
   .btn.big{width:100%;padding:14px;font-size:16px;margin-bottom:12px}
@@ -113,12 +115,12 @@
 
 <script>
 // ===================== הגדרות =====================
-const VERSION = '2026-11-10-03';
+const VERSION = '2026-12-10-01';
 const SUPABASE_URL = 'https://wvfttzfitqclrxsbbbsl.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_Cju_iMjpxbRI-JbEKBa5iw_AInI5ehe';
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
-const STATUS = {available:'זמין', out:'בחוץ', faulty:'תקול', maintenance:'בתיקון', retired:'הוצא משימוש'};
+const STATUS = {available:'זמין', out:'בחוץ', faulty:'תקול', maintenance:'בתיקון', retired:'הוצא משימוש', with_owner:'אצל הצלם הקבוע'};
 const ACC = [
   {k:'batteries', label:'סוללות', num:true},
   {k:'charger',   label:'מטען'},
@@ -217,7 +219,7 @@ function render(){
     {k:'devices', ic:'📡', t:'מכשירים'},
     {k:'faults', ic:'⚠️', t:'תקלות', dot:S.faults.length},
   ];
-  if(S.me.is_manager) tabs.push({k:'admin', ic:'⚙️', t:'ניהול', dot:S.devices.filter(d=>isLate(d.open)).length});
+  if(S.me.is_manager) tabs.push({k:'admin', ic:'⚙️', t:'ניהול', dot:S.devices.filter(d=>isLate(d.open) || ownerBackLate(d)).length});
   if(!tabs.find(t=>t.k===TAB)) TAB='mine';
   $('nav').innerHTML = tabs.map(t=>`<button class="${TAB===t.k?'on':''}" onclick="TAB='${t.k}';render()">
     <span class="ic">${t.ic}</span>${t.t}${t.dot?`<span class="dot">${t.dot}</span>`:''}</button>`).join('');
@@ -235,10 +237,44 @@ function outLine(o){
        + (o.expected_return ? ` · <span class="${isLate(o)?'late':''}">החזרה ${fmtD(o.expected_return)}${isLate(o)?' (באיחור)':''}</span>` : '');
 }
 
+// ---------- צלם קבוע ----------
+// מכשיר שאפשר "לקחת" כפרילנסר: זמין, ולא המכשיר הקבוע שלי (את שלי אוספים ב"לקחתי בחזרה")
+function takeable(d){ return d.status === 'available' && d.owner_id !== S.me.id; }
+// הצלם הקבוע חזר מחופש אבל המכשיר עוד לא אצלו
+function ownerBackLate(d){ return d.owner_id && d.owner_away_until && d.status !== 'with_owner' && d.owner_away_until < todayIL(); }
+function ownerLine(d){
+  if(!d.owner_id || d.status === 'with_owner') return '';
+  if(!d.owner_away_until) return `<div class="sub owner">צלם קבוע: ${esc(d.owner_name||'')}</div>`;
+  return ownerBackLate(d)
+    ? `<div class="sub late">של ${esc(d.owner_name||'')} — חזר מחופש ב-${fmtD(d.owner_away_until)}, המכשיר צריך לחזור אליו</div>`
+    : `<div class="sub owner">של ${esc(d.owner_name||'')} · בחופש עד ${fmtD(d.owner_away_until)}</div>`;
+}
+function ownedCard(d){
+  let line, btns = '';
+  if(d.status === 'with_owner'){
+    line = 'המכשיר אצלך';
+    btns = `<button class="btn" onclick="openDeposit(${d.id})">🏖 יוצא לחופש — מפקיד במחסן</button>`;
+  } else if(d.status === 'out'){
+    line = `הופקד · כרגע אצל <b>${esc(d.open.worker_name)}</b>${d.open.expected_return?` · אמור לחזור ${fmtD(d.open.expected_return)}`:''}`;
+  } else {
+    line = `הופקד ב${esc(siteName(d.current_site_id))}${d.owner_away_until?` · בחופש עד ${fmtD(d.owner_away_until)}`:''}`;
+    btns = `<button class="btn green" onclick="ownerPickup(${d.id}, this)">חזרתי — לקחתי בחזרה</button>`;
+  }
+  return `<div class="card"><div class="row"><div>
+    <div class="title">${esc(d.label)} <span class="sub">${esc(d.model||'')}</span></div>
+    <div class="sub">${line}</div>${d.open_faults?`<div class="sub late">⚠️ ${d.open_faults} תקלות פתוחות</div>`:''}</div>
+    ${badge(d.status)}</div>${btns?`<div class="btns">${btns}</div>`:''}</div>`;
+}
+
 // ---------- שלי ----------
 function viewMine(){
   const mine = S.devices.filter(d => d.open && d.open.worker_id === S.me.id);
-  let h = `<button class="btn big" onclick="openTake()">＋ לקחתי מכשיר</button>`;
+  const owned = S.devices.filter(d => d.owner_id === S.me.id && d.status !== 'retired');
+  let h = '';
+  if(owned.length){
+    h += `<h2>המכשיר הקבוע שלי</h2>` + owned.map(ownedCard).join('');
+  }
+  h += `<button class="btn big" onclick="openTake()">＋ לקחתי מכשיר</button>`;
   h += `<h2>המכשירים שאצלי (${mine.length})</h2>`;
   if(!mine.length) h += `<div class="card empty">אין אצלך מכשירים כרגע</div>`;
   mine.forEach(d => {
@@ -273,16 +309,18 @@ function viewDevices(){
   let h = `<div class="stats">`;
   S.sites.forEach(s => { h += `<div class="stat"><b style="color:var(--ok)">${active.filter(d=>d.status==='available'&&d.current_site_id===s.id).length}</b><span>זמינים ב${esc(s.name)}</span></div>`; });
   h += `<div class="stat"><b style="color:var(--out)">${active.filter(d=>d.status==='out').length}</b><span>בחוץ</span></div>`;
-  h += `<div class="stat"><b style="color:var(--bad)">${active.filter(d=>d.status==='faulty'||d.status==='maintenance').length}</b><span>תקולים / בתיקון</span></div></div>`;
+  h += `<div class="stat"><b style="color:var(--bad)">${active.filter(d=>d.status==='faulty'||d.status==='maintenance').length}</b><span>תקולים / בתיקון</span></div>`;
+  if(active.some(d=>d.owner_id)) h += `<div class="stat"><b class="owner">${active.filter(d=>d.status==='with_owner').length}</b><span>אצל צלמים קבועים</span></div>`;
+  h += `</div>`;
 
   h += `<div class="chips">` + [{k:'all',n:'כל האתרים'}, ...S.sites.map(s=>({k:String(s.id),n:s.name}))]
      .map(c=>`<button class="chip ${FILTER.site===c.k?'on':''}" onclick="FILTER.site='${c.k}';render()">${esc(c.n)}</button>`).join('') + `</div>`;
-  const stList = ['all','available','out','faulty','maintenance'].concat(S.me.is_manager?['retired']:[]);
+  const stList = ['all','available','out','faulty','maintenance','with_owner'].concat(S.me.is_manager?['retired']:[]);
   h += `<div class="chips">` + stList.map(k=>`<button class="chip ${FILTER.status===k?'on':''}" onclick="FILTER.status='${k}';render()">${k==='all'?'הכול':STATUS[k]}</button>`).join('') + `</div>`;
 
   let list = S.devices.filter(d => FILTER.status==='all' ? d.status!=='retired' : d.status===FILTER.status);
   if(FILTER.site!=='all'){ const sid=Number(FILTER.site);
-    list = list.filter(d => d.open ? d.open.out_site_id===sid : d.current_site_id===sid); }
+    list = list.filter(d => d.status!=='with_owner' && (d.open ? d.open.out_site_id===sid : d.current_site_id===sid)); }
   if(!list.length) return h + `<div class="card empty">אין מכשירים להצגה</div>`;
   list.forEach(d => { h += deviceCard(d); });
   return h;
@@ -290,10 +328,11 @@ function viewDevices(){
 function deviceCard(d){
   let where;
   if(d.open) where = `אצל <b>${esc(d.open.worker_name)}</b> · ${outLine(d.open)}`;
+  else if(d.status==='with_owner') where = `אצל <b>${esc(d.owner_name||'')}</b> (צלם קבוע)`;
   else where = `נמצא ב${esc(siteName(d.current_site_id))}`;
   return `<div class="card" onclick="openDevice(${d.id})" style="cursor:pointer"><div class="row">
     <div><div class="title">${esc(d.label)} <span class="sub">${esc(d.model||'')}</span></div>
-    <div class="sub">${where}</div>
+    <div class="sub">${where}</div>${ownerLine(d)}
     ${d.open_faults?`<div class="sub late">⚠️ ${d.open_faults} תקלות פתוחות</div>`:''}</div>
     ${badge(d.status)}</div></div>`;
 }
@@ -323,7 +362,7 @@ function closeModal(){ $('modalRoot').innerHTML=''; }
 
 // ---------- לקיחה ----------
 function openTake(preDeviceId){
-  const avail = S.devices.filter(d=>d.status==='available');
+  const avail = S.devices.filter(takeable);
   if(!avail.length){ alert('אין כרגע מכשירים זמינים'); return; }
   const pre = preDeviceId ? S.devices.find(d=>d.id===preDeviceId) : null;
   let siteId = pre ? pre.current_site_id : Number(localStorage.getItem('lu_site')) || S.sites[0]?.id;
@@ -336,6 +375,7 @@ function openTake(preDeviceId){
     <label>צילום / משימה *</label><input id="tkAsg" placeholder="למשל: כתבה בשדרות לחדשות הערב">
     <div class="row" style="gap:8px"><div style="flex:1"><label>תאריך צילום</label><input type="date" id="tkShoot" value="${t}"></div>
     <div style="flex:1"><label>החזרה צפויה</label><input type="date" id="tkRet" value="${t}"></div></div>
+    <div id="tkOwnerNote"></div>
     <label>אביזרים שלקחתי</label>${accForm('tka',{batteries:2,charger:true})}
     <label>הערות</label><textarea id="tkNotes"></textarea>
     <div class="btns"><button class="btn big" onclick="submitTake(this)">אישור לקיחה</button></div>`);
@@ -343,15 +383,31 @@ function openTake(preDeviceId){
 }
 function takeSite(id, preId){
   document.querySelectorAll('#tkSites button').forEach(b=>b.classList.toggle('on', Number(b.dataset.id)===id));
-  const list = S.devices.filter(d=>d.status==='available' && d.current_site_id===id);
-  $('tkDev').innerHTML = list.length ? list.map(d=>`<option value="${d.id}" ${d.id===preId?'selected':''}>${esc(d.label)}${d.model?' — '+esc(d.model):''}</option>`).join('')
+  const list = S.devices.filter(d=>takeable(d) && d.current_site_id===id);
+  $('tkDev').innerHTML = list.length ? list.map(d=>`<option value="${d.id}" ${d.id===preId?'selected':''}>${esc(d.label)}${d.model?' — '+esc(d.model):''}${d.owner_away_until?' (של '+esc(d.owner_name||'')+')':''}</option>`).join('')
                                      : `<option value="">אין מכשירים זמינים כאן</option>`;
   $('tkDev').dataset.site = id;
+  $('tkDev').onchange = syncTakeLimit;
+  syncTakeLimit();
+}
+// מכשיר של צלם קבוע שבחופש — ההחזרה מוגבלת ליום שהוא חוזר
+function syncTakeLimit(){
+  const d = S.devices.find(x=>x.id===Number($('tkDev').value));
+  const ret = $('tkRet'), note = $('tkOwnerNote');
+  if(d && d.owner_away_until){
+    ret.max = d.owner_away_until;
+    if(!ret.value || ret.value > d.owner_away_until) ret.value = d.owner_away_until;
+    note.innerHTML = `<div class="warn">המכשיר של ${esc(d.owner_name||'')}, שבחופש — חייב לחזור עד ${fmtD(d.owner_away_until)}</div>`;
+  } else { ret.removeAttribute('max'); note.innerHTML = ''; }
 }
 async function submitTake(btn){
   const dev = Number($('tkDev').value);
   if(!dev){ alert('יש לבחור מכשיר'); return; }
   if(!$('tkAsg').value.trim()){ alert('יש לציין צילום/משימה'); $('tkAsg').focus(); return; }
+  const dd = S.devices.find(x=>x.id===dev);
+  if(dd && dd.owner_away_until && $('tkRet').value && $('tkRet').value > dd.owner_away_until){
+    alert(`המכשיר צריך לחזור עד ${fmtD(dd.owner_away_until)} — אז הצלם הקבוע חוזר`); return;
+  }
   await run(btn, async()=>{
     await rpc('lu_checkout',{p_device_id:dev, p_assignment:$('tkAsg').value, p_shoot_date:$('tkShoot').value||null,
       p_expected_return:$('tkRet').value||null, p_accessories:readAcc('tka'), p_notes:$('tkNotes').value});
@@ -425,10 +481,15 @@ async function openDevice(id){
     ${d.notes?`<div class="sub">${esc(d.notes)}</div>`:''}
     <div class="card" style="background:#f9fafb;margin-top:10px">${d.open
       ? `אצל <b>${esc(d.open.worker_name)}</b>${d.open.worker_phone?` · <a href="tel:${esc(d.open.worker_phone)}">${esc(d.open.worker_phone)}</a>`:''}<div class="sub">${outLine(d.open)}</div>`
-      : `נמצא ב<b>${esc(siteName(d.current_site_id))}</b>`}</div>
+      : d.status==='with_owner'
+      ? `אצל <b>${esc(d.owner_name||'')}</b> (צלם קבוע)${d.owner_phone?` · <a href="tel:${esc(d.owner_phone)}">${esc(d.owner_phone)}</a>`:''}`
+      : `נמצא ב<b>${esc(siteName(d.current_site_id))}</b>`}${ownerLine(d)}</div>
     <div class="btns">`;
-  if(d.status==='available') h += `<button class="btn" onclick="closeModal();openTake(${d.id})">לקחתי את המכשיר</button>`;
+  const ownerOrMgr = d.owner_id && (d.owner_id===S.me.id || mgr);
+  if(takeable(d)) h += `<button class="btn" onclick="closeModal();openTake(${d.id})">לקחתי את המכשיר</button>`;
   if(d.open && (d.open.worker_id===S.me.id || mgr)) h += `<button class="btn green" onclick="closeModal();openReturn(${d.id})">${d.open.worker_id===S.me.id?'החזרתי':'סימון החזרה'}</button>`;
+  if(ownerOrMgr && d.status==='with_owner') h += `<button class="btn" onclick="closeModal();openDeposit(${d.id})">🏖 ${d.owner_id===S.me.id?'יוצא לחופש — מפקיד':'הפקדה במחסן (חופשה)'}</button>`;
+  if(ownerOrMgr && ['available','faulty','maintenance'].includes(d.status)) h += `<button class="btn green" onclick="ownerPickup(${d.id}, this)">${d.owner_id===S.me.id?'חזרתי — לקחתי בחזרה':'הוחזר לצלם הקבוע'}</button>`;
   h += `<button class="btn ghost" onclick="closeModal();openFault(${d.id})">דיווח תקלה</button>`;
   if(mgr){
     h += `<button class="btn ghost" onclick="closeModal();openEditDevice(${d.id})">עריכה</button>`;
@@ -445,7 +506,8 @@ async function openDevice(id){
       const items = [
         ...r.checkouts.map(c=>({t:c.out_at, html:histCheckout(c)})),
         ...r.faults.map(f=>({t:f.created_at, html:histFault(f)})),
-      ].sort((a,b)=> a.t<b.t?1:-1);
+        ...(r.owner_events||[]).map(e=>({t:e.at, html:histOwner(e)})),
+      ].sort((a,b)=> new Date(a.t)<new Date(b.t)?1:-1);
       el.classList.remove('empty');
       el.innerHTML = items.length ? items.map(i=>i.html).join('') : '<div class="empty">אין היסטוריה עדיין</div>';
     }catch(e){ const el=$('devHist'); if(el) el.textContent = e.message; }
@@ -471,6 +533,41 @@ function histFault(f){
     ${f.status==='resolved'?`<div class="sub" style="color:var(--ok)">✔ נסגרה ${fmtDT(f.resolved_at)} ע״י ${esc(f.resolved_by_name||'')}${f.resolved_note?' — '+esc(f.resolved_note):''}</div>`:'<div class="sub late">פתוחה</div>'}
   </div>`;
 }
+function histOwner(e){
+  const by = e.actor_name && e.actor_name!==e.owner_name ? ` (סומן ע״י ${esc(e.actor_name)})` : '';
+  return e.kind==='deposit'
+    ? `<div class="hist">🏖 <b>${esc(e.owner_name||'')}</b> הפקיד ב${esc(e.site||'')} · בחופש עד ${fmtD(e.away_until)}<div class="sub">${fmtDT(e.at)}${by}</div></div>`
+    : `<div class="hist">🎒 <b>${esc(e.owner_name||'')}</b> לקח בחזרה מ${esc(e.site||'')}<div class="sub">${fmtDT(e.at)}${by}</div></div>`;
+}
+
+// ---------- הפקדה / איסוף של צלם קבוע ----------
+function openDeposit(id){
+  const d = S.devices.find(x=>x.id===id); if(!d) return;
+  const t = todayIL();
+  openModal(`<h3>🏖 הפקדת ${esc(d.label)}</h3>
+    <div class="sub">${d.owner_id===S.me.id?'':'בשם '+esc(d.owner_name||'')+' · '}בזמן החופש פרילנסרים יוכלו לקחת את המכשיר, ויצטרכו להחזיר אותו עד שהצלם חוזר.</div>
+    <label>באיזה מחסן השארת?</label>
+    <select id="dpSite">${S.sites.map(s=>`<option value="${s.id}" ${s.id===d.home_site_id?'selected':''}>${esc(s.name)}</option>`).join('')}</select>
+    <label>בחופש עד (היום האחרון שהמכשיר יכול להיות אצל פרילנסר) *</label>
+    <input type="date" id="dpUntil" min="${t}">
+    <div class="btns"><button class="btn big" onclick="submitDeposit(${d.id}, this)">אישור הפקדה</button></div>`);
+}
+async function submitDeposit(id, btn){
+  const until = $('dpUntil').value;
+  if(!until){ alert('יש לבחור עד מתי בחופש'); $('dpUntil').focus(); return; }
+  if(until < todayIL()){ alert('התאריך כבר עבר'); return; }
+  await run(btn, async()=>{
+    await rpc('lu_owner_deposit',{p_device_id:id, p_site_id:Number($('dpSite').value), p_until:until});
+    closeModal(); toast('הופקד — חופשה נעימה!'); await load();
+  });
+}
+async function ownerPickup(id, btn){
+  const d = S.devices.find(x=>x.id===id); if(!d) return;
+  const q = d.owner_id===S.me.id ? `לסמן שלקחת בחזרה את ${d.label}?` : `לסמן ש-${d.label} חזר ל${d.owner_name||'צלם הקבוע'}?`;
+  if(!confirm(q)) return;
+  await run(btn, async()=>{ await rpc('lu_owner_pickup',{p_device_id:id}); closeModal(); toast('נרשם — המכשיר אצל הצלם הקבוע'); await load(); });
+}
+
 function openSetStatus(id){
   const d = S.devices.find(x=>x.id===id);
   openModal(`<h3>סטטוס ומיקום — ${esc(d.label)}</h3>
@@ -493,14 +590,18 @@ function viewAdmin(){
   if(ADMIN_SUB==='overview'){
     const late = S.devices.filter(d=>isLate(d.open));
     const out = S.devices.filter(d=>d.open && !isLate(d.open));
+    const backOwner = S.devices.filter(ownerBackLate);
+    const away = S.devices.filter(d=>d.owner_id && d.owner_away_until && d.status!=='with_owner' && !ownerBackLate(d));
     h += `<h2 class="late">באיחור (${late.length})</h2>` + (late.length?late.map(deviceCard).join(''):`<div class="card empty">אין איחורים</div>`);
+    if(backOwner.length) h += `<h2 class="late">צריכים לחזור לצלם הקבוע (${backOwner.length})</h2>` + backOwner.map(deviceCard).join('');
+    if(away.length) h += `<h2>מכשירים של צלמים בחופש (${away.length})</h2>` + away.map(deviceCard).join('');
     h += `<h2>בחוץ כרגע (${out.length})</h2>` + (out.length?out.map(deviceCard).join(''):`<div class="card empty">כל המכשירים במחסנים</div>`);
   }
   if(ADMIN_SUB==='devices'){
     h += `<button class="btn big" onclick="openEditDevice()">＋ הוספת מכשיר</button>`;
     h += `<button class="btn big ghost" onclick="printQR(S.devices.filter(d=>d.status!=='retired').map(d=>d.id))">🖨 הדפסת מדבקות QR לכל המכשירים</button>`;
-    h += `<div class="tblwrap"><table><tr><th>מכשיר</th><th>דגם</th><th>מס״ד</th><th>בית</th><th>סטטוס</th><th></th></tr>` +
-      S.devices.map(d=>`<tr><td><b>${esc(d.label)}</b></td><td>${esc(d.model||'')}</td><td>${esc(d.serial||'')}</td><td>${esc(siteName(d.home_site_id))}</td><td>${badge(d.status)}</td>
+    h += `<div class="tblwrap"><table><tr><th>מכשיר</th><th>דגם</th><th>מס״ד</th><th>בית</th><th>צלם קבוע</th><th>סטטוס</th><th></th></tr>` +
+      S.devices.map(d=>`<tr><td><b>${esc(d.label)}</b></td><td>${esc(d.model||'')}</td><td>${esc(d.serial||'')}</td><td>${esc(siteName(d.home_site_id))}</td><td>${esc(d.owner_name||'—')}</td><td>${badge(d.status)}</td>
         <td><button class="btn ghost sm" onclick="openEditDevice(${d.id})">עריכה</button></td></tr>`).join('') + `</table></div>`;
   }
   if(ADMIN_SUB==='workers'){
@@ -520,20 +621,27 @@ function viewAdmin(){
 }
 
 // ---------- עריכת מכשיר ----------
-function openEditDevice(id){
+async function openEditDevice(id){
   const d = id ? S.devices.find(x=>x.id===id) : {home_site_id:S.sites[0]?.id};
+  if(!WORKERS){ try{ WORKERS = await rpc('lu_admin_workers'); }catch(e){ alert(e.message); return; } }
+  const owners = WORKERS.filter(w => w.active || w.id === d.owner_id);
   openModal(`<h3>${id?'עריכת':'הוספת'} מכשיר</h3>
     <label>שם / מספר *</label><input id="edLabel" value="${esc(d.label||'')}" placeholder="LU-07">
     <label>דגם</label><input id="edModel" value="${esc(d.model||'')}" placeholder="LU800 / LU300S / Solo">
     <label>מספר סידורי</label><input id="edSerial" value="${esc(d.serial||'')}">
     <label>SIM / מודמים</label><input id="edSim" value="${esc(d.sim_info||'')}" placeholder="למשל: 4 מודמים — פלאפון, סלקום, פרטנר, הוט">
     <label>מחסן בית</label><select id="edHome">${S.sites.map(s=>`<option value="${s.id}" ${s.id===d.home_site_id?'selected':''}>${esc(s.name)}</option>`).join('')}</select>
+    <label>צלם קבוע (ריק = מכשיר מאגר לפרילנסרים)</label>
+    <select id="edOwner"><option value="">— אין, מכשיר מאגר —</option>${owners.map(w=>`<option value="${w.id}" ${w.id===d.owner_id?'selected':''}>${esc(w.name)}${w.role?' · '+esc(w.role):''}</option>`).join('')}</select>
+    ${!id?'<div class="sub">מכשיר חדש עם צלם קבוע יירשם כ"אצל הצלם הקבוע".</div>':''}
+    ${id && d.owner_id && d.status==='with_owner'?'<div class="sub">הסרת הצלם הקבוע תעביר את המכשיר למחסן הבית כזמין.</div>':''}
     <label>הערות</label><textarea id="edNotes">${esc(d.notes||'')}</textarea>
     <div class="btns"><button class="btn big" onclick="submitDevice(${id||'null'}, this)">שמירה</button></div>`);
 }
 async function submitDevice(id, btn){
   const p = {label:$('edLabel').value, model:$('edModel').value, serial:$('edSerial').value, sim_info:$('edSim').value,
-             home_site_id:Number($('edHome').value), notes:$('edNotes').value};
+             home_site_id:Number($('edHome').value), notes:$('edNotes').value,
+             owner_id: $('edOwner').value ? Number($('edOwner').value) : null};
   if(id) p.id = id;
   await run(btn, async()=>{ await rpc('lu_admin_save_device',{p}); closeModal(); toast('נשמר'); await load(); });
 }
@@ -622,7 +730,7 @@ function printQR(ids){
   if(!list.length){ alert('אין מכשירים להדפסה'); return; }
   const stickers = list.map(d => `<div class="st">${qrSvg(deviceUrl(d.id))}
       <div class="lb">${esc(d.label)}</div>
-      <div class="md">${esc(d.model||'')}${d.home_site_id?' · '+esc(siteName(d.home_site_id)):''}</div>
+      <div class="md">${esc(d.model||'')}${d.home_site_id?' · '+esc(siteName(d.home_site_id)):''}</div>${d.owner_name?`<div class="md">צלם קבוע: ${esc(d.owner_name)}</div>`:''}
       <div class="hn">סרקו ללקיחה / החזרה</div></div>`).join('');
   const w = window.open('', '_blank');
   if(!w){ alert('הדפדפן חסם חלון קופץ — יש לאשר חלונות קופצים לאתר'); return; }
